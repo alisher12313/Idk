@@ -53,7 +53,7 @@ async def update_post_full(post_id: int, post_data: PostCreate, db: Annotated[As
     if not post:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found"
+            detail="Post not found"
         )
 
     if post_data.user_id != post.user_id:
@@ -81,8 +81,17 @@ async def update_post_partial(post_id: int, post_data: PostUpdate, db: Annotated
     if not post:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found"
+            detail="Post not found"
         )
+
+    if post_data.user_id is not None and post_data.user_id != post.user_id:
+        user = await db.execute(select(User).where(User.id == post_data.user_id))
+        user = user.scalars().first()
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found"
+            )
 
     updated_data = post_data.model_dump(exclude_unset=True)
     for field, value in updated_data.items():

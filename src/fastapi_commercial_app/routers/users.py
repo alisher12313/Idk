@@ -33,6 +33,11 @@ async def create_user(user: UserCreate, db: Annotated[AsyncSession, Depends(get_
 
     return new_user
 
+@router.get("", response_model=list[UserResponse])
+async def get_users(db: Annotated[AsyncSession, Depends(get_db)]):
+    result = await db.execute(select(User))
+    return result.scalars().all()
+
 @router.get("/{user_id}", response_model=UserResponse)
 async def get_user(user_id: int, db: Annotated[AsyncSession, Depends(get_db)]):
     result = await db.execute(

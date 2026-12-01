@@ -12,7 +12,7 @@ class PostCreate(PostBase):
     user_id: int #temp
 
 class PostUpdate(BaseModel):
-    user_id: int
+    user_id: int | None = None
     title: str | None = Field(default=None, min_length=1, max_length=100)
     content: str | None = Field(default=None, min_length=1)
 
