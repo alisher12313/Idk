@@ -1,18 +1,16 @@
-from typing import Annotated
 
-from fastapi import APIRouter, status, Depends, HTTPException
+from fastapi import APIRouter, status, HTTPException
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from fastapi_commercial_app.database.connection_settings import get_db
+from fastapi_commercial_app.database.connection_settings import DbSession
 from fastapi_commercial_app.models import User, Post
 from fastapi_commercial_app.schemas import PostResponse, PostCreate, PostUpdate
 
 router = APIRouter()
 
 @router.post("", response_model=PostResponse, status_code=status.HTTP_201_CREATED)
-async def create_post(post: PostCreate, db: Annotated[AsyncSession, Depends(get_db)]):
+async def create_post(post: PostCreate, db: DbSession):
     user = await db.execute(select(User).where(User.id == post.user_id))
     user = user.scalars().first()
     if not user:
@@ -34,12 +32,12 @@ async def create_post(post: PostCreate, db: Annotated[AsyncSession, Depends(get_
     return new_post
 
 @router.get("", response_model=list[PostResponse])
-async def get_posts(db: Annotated[AsyncSession, Depends(get_db)]):
+async def get_posts(db: DbSession):
     posts = await db.execute(select(Post).options(selectinload(Post.author)))
     return posts.scalars().all()
 
 @router.get("/{post_id}", response_model=PostResponse)
-async def get_post(post_id: int, db: Annotated[AsyncSession, Depends(get_db)]):
+async def get_post(post_id: int, db: DbSession):
     post = await db.execute(select(Post).options(selectinload(Post.author)).where(Post.id == post_id))
     post = post.scalars().first()
     if post is None:
@@ -47,7 +45,7 @@ async def get_post(post_id: int, db: Annotated[AsyncSession, Depends(get_db)]):
     return post
 
 @router.put("/{post_id}", response_model=PostResponse)
-async def update_post_full(post_id: int, post_data: PostCreate, db: Annotated[AsyncSession, Depends(get_db)]):
+async def update_post_full(post_id: int, post_data: PostCreate, db: DbSession):
     post = await db.execute(select(Post).where(Post.id == post_id))
     post = post.scalars().first()
     if not post:
@@ -74,7 +72,7 @@ async def update_post_full(post_id: int, post_data: PostCreate, db: Annotated[As
     return post
 
 @router.patch("/{post_id}", response_model=PostResponse)
-async def update_post_partial(post_id: int, post_data: PostUpdate, db: Annotated[AsyncSession, Depends(get_db)]):
+async def update_post_partial(post_id: int, post_data: PostUpdate, db: DbSession):
     post = await db.execute(select(Post).where(Post.id == post_id))
     post = post.scalars().first()
 
@@ -103,7 +101,7 @@ async def update_post_partial(post_id: int, post_data: PostUpdate, db: Annotated
     return post
 
 @router.delete("/{post_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_post_on_id(post_id: int, db: Annotated[AsyncSession, Depends(get_db)]):
+async def delete_post_on_id(post_id: int, db: DbSession):
     post = await db.execute(select(Post).where(Post.id == post_id))
     post = post.scalars().first()
 

@@ -1,7 +1,7 @@
 from pydantic import BaseModel, ConfigDict, Field, EmailStr
 from datetime import datetime
 
-from .user_schema import UserResponse
+from .user_schema import UserPublic
 
 
 class PostBase(BaseModel):
@@ -22,4 +22,4 @@ class PostResponse(PostBase):
     id: int
     user_id: int
     date_posted: datetime
-    author: UserResponse
+    author: UserPublic

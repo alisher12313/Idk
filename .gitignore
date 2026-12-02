@@ -7,3 +7,6 @@ __pycache__/
 
 #python files exclusively for learning
 epam_l/
+
+#env variables
+.env

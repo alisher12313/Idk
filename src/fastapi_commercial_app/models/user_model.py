@@ -18,6 +18,7 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(50), unique=True, nullable=False, index=True)
     email: Mapped[str] = mapped_column(String(120), unique=True, nullable=False, index=True)
     image_file: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None)
+    password_hash: Mapped[str] = mapped_column(String(200), nullable=False)
 
     posts: Mapped[list[Post]] = relationship(back_populates='author', cascade='all, delete-orphan')
 

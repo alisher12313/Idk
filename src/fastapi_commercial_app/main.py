@@ -1,6 +1,6 @@
 from pathlib import Path
 from fastapi.staticfiles import StaticFiles
-from fastapi import FastAPI, Request, HTTPException, status, Depends
+from fastapi import FastAPI, Request, HTTPException, status
 from fastapi.templating import Jinja2Templates
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -10,12 +10,10 @@ from fastapi.exception_handlers import http_exception_handler, request_validatio
 
 from .models import User, Post
 
-from typing import Annotated
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload
 
-from .database.connection_settings import Base, engine, get_db
+from .database.connection_settings import Base, engine, DbSession
 
 from .routers import users, posts
 
@@ -43,7 +41,7 @@ app.include_router(posts.router, prefix='/api/posts', tags=['posts'])
 
 @app.get("/", include_in_schema=False, name='home')
 @app.get("/posts", include_in_schema=False, name='posts')
-async def home(request: Request, db: Annotated[AsyncSession, Depends(get_db)]):
+async def home(request: Request, db: DbSession):
     result = await db.execute(select(Post).options(selectinload(Post.author)))
     posts = result.scalars().all()
     return templates.TemplateResponse(
@@ -53,7 +51,7 @@ async def home(request: Request, db: Annotated[AsyncSession, Depends(get_db)]):
     )
 
 @app.get("/posts/{post_id}", include_in_schema=False)
-async def post_page(request: Request, post_id: int, db: Annotated[AsyncSession, Depends(get_db)]):
+async def post_page(request: Request, post_id: int, db: DbSession):
     result = await db.execute(select(Post).options(selectinload(Post.author)).where(Post.id == post_id))
     post = result.scalars().first()
     if post:
@@ -72,7 +70,7 @@ async def post_page(request: Request, post_id: int, db: Annotated[AsyncSession, 
 async def user_posts_page(
     request: Request,
     user_id: int,
-    db: Annotated[AsyncSession, Depends(get_db)],
+    db: DbSession,
 ):
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalars().first()
@@ -88,6 +86,22 @@ async def user_posts_page(
         request,
         "user_posts.html",
         {"posts": posts, "user": user, "title": f"{user.username}'s Posts"},
+    )
+
+@app.get("/login", include_in_schema=False)
+async def login_page(request: Request):
+    return templates.TemplateResponse(
+        request,
+        "login.html",
+        {"title": "Login"},
+    )
+
+@app.get("/register", include_in_schema=False)
+async def register_page(request: Request):
+    return templates.TemplateResponse(
+        request,
+        "register.html",
+        {"title": "Register"},
     )
 
 # ============================================================
