@@ -299,7 +299,7 @@
             hideModal,
             showModal,
             } from "/static/js/utils.js";
-            import { getToken } from "/static/js/auth.js";
+            import { getCurrentUser } from "/static/js/auth.js";
 
             const createForm = document.getElementById("createPostForm");
 
@@ -311,15 +311,16 @@
             const formData = new FormData(createForm);
             const postData = Object.fromEntries(formData.entries());
 
-            // The server takes the author from the token
-            const token = getToken();
-            if (!token) {
+            // Post as the logged-in user
+            const user = await getCurrentUser();
+            if (!user) {
                 hideModal("createPostModal");
                 document.getElementById("errorMessage").textContent =
                 "Please log in to create a post.";
                 showModal("errorModal");
                 return;
             }
+            postData.user_id = user.id;
 
             try {
                 // POST to our API as JSON
@@ -327,7 +328,6 @@
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
-                    Authorization: `Bearer ${token}`,
                 },
                 body: JSON.stringify(postData),
                 });
