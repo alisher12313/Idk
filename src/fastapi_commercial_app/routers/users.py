@@ -13,7 +13,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 
 from fastapi_commercial_app.config import settings
 from fastapi_commercial_app.auth import create_access_token, verify_access_token, hash_password, verify_password, \
-    oauth2_scheme
+    CurrentUser
 from fastapi_commercial_app.schemas.user_schema import Token
 
 router = APIRouter()
@@ -63,36 +63,8 @@ async def login_for_access_token(form_data: Annotated[OAuth2PasswordRequestForm,
     return Token(access_token=access_token, token_type='bearer')
 
 @router.post("/me", response_model=UserPrivate)
-async def get_current_user(token: Annotated[str, Depends(oauth2_scheme)], db: DbSession):
-    user_id = verify_access_token(token)
-
-    if user_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password",
-            headers={"WWW-Authenticate": "Bearer"}
-        )
-
-    try:
-        user_id_int = int(user_id)
-    except (TypeError, ValueError):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password",
-            headers={"WWW-Authenticate": "Bearer"}
-        )
-
-    result = await db.execute(select(User).where(User.id == user_id_int))
-    user = result.scalars().first()
-
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password",
-            headers={"WWW-Authenticate": "Bearer"}
-        )
-
-    return user
+async def get_current_user(current_user: CurrentUser):
+    return current_user
 
 @router.get("", response_model=list[UserPublic])
 async def get_users(db: DbSession):
@@ -127,7 +99,13 @@ async def get_posts_by_user(user_id: int, db: DbSession):
 
 @router.put("/{user_id}", response_model=UserPrivate)
 @router.patch("/{user_id}", response_model=UserPrivate)
-async def update_user_full(user_id: int, update_model: UserUpdate, db: DbSession):
+async def update_user_full(user_id: int, update_model: UserUpdate, current_user: CurrentUser, db: DbSession):
+    if user_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized"
+        )
+
     user= await db.execute(select(User).where(User.id == user_id))
     user = user.scalars().first()
     if not user:
@@ -162,7 +140,13 @@ async def update_user_full(user_id: int, update_model: UserUpdate, db: DbSession
     return user
 
 @router.delete('/{user_id}', status_code=status.HTTP_204_NO_CONTENT)
-async def delete_user(user_id: int, db: DbSession):
+async def delete_user(user_id: int, current_user: CurrentUser, db: DbSession):
+    if user_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized"
+        )
+
     user = await db.execute(select(User).where(User.id == user_id))
     user = user.scalars().first()
     if not user:
