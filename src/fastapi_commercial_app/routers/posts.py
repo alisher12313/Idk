@@ -1,28 +1,20 @@
-
 from fastapi import APIRouter, status, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from fastapi_commercial_app.auth import CurrentUser
 from fastapi_commercial_app.database.connection_settings import DbSession
-from fastapi_commercial_app.models import User, Post
+from fastapi_commercial_app.models import Post
 from fastapi_commercial_app.schemas import PostResponse, PostCreate, PostUpdate
 
 router = APIRouter()
 
 @router.post("", response_model=PostResponse, status_code=status.HTTP_201_CREATED)
-async def create_post(post: PostCreate, db: DbSession):
-    user = await db.execute(select(User).where(User.id == post.user_id))
-    user = user.scalars().first()
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found"
-        )
-
+async def create_post(post: PostCreate, db: DbSession, current_user: CurrentUser):
     new_post = Post(
         title=post.title,
         content=post.content,
-        user_id=post.user_id
+        user_id=current_user.id
     )
 
     db.add(new_post)
@@ -45,7 +37,7 @@ async def get_post(post_id: int, db: DbSession):
     return post
 
 @router.put("/{post_id}", response_model=PostResponse)
-async def update_post_full(post_id: int, post_data: PostCreate, db: DbSession):
+async def update_post_full(post_id: int, post_data: PostCreate, db: DbSession, current_user: CurrentUser):
     post = await db.execute(select(Post).where(Post.id == post_id))
     post = post.scalars().first()
     if not post:
@@ -54,17 +46,14 @@ async def update_post_full(post_id: int, post_data: PostCreate, db: DbSession):
             detail="Post not found"
         )
 
-    if post_data.user_id != post.user_id:
-        user = await db.execute(select(User).where(User.id == post_data.user_id))
-        user = user.scalars().first()
-        if not user:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail='User not found'
-            )
+    if post.user_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to update this post"
+        )
+
     post.title = post_data.title
     post.content = post_data.content
-    post.user_id = post_data.user_id
 
     await db.commit()
     await db.refresh(post, attribute_names=['author'])
@@ -72,7 +61,7 @@ async def update_post_full(post_id: int, post_data: PostCreate, db: DbSession):
     return post
 
 @router.patch("/{post_id}", response_model=PostResponse)
-async def update_post_partial(post_id: int, post_data: PostUpdate, db: DbSession):
+async def update_post_partial(post_id: int, post_data: PostUpdate, db: DbSession, current_user: CurrentUser):
     post = await db.execute(select(Post).where(Post.id == post_id))
     post = post.scalars().first()
 
@@ -82,14 +71,11 @@ async def update_post_partial(post_id: int, post_data: PostUpdate, db: DbSession
             detail="Post not found"
         )
 
-    if post_data.user_id is not None and post_data.user_id != post.user_id:
-        user = await db.execute(select(User).where(User.id == post_data.user_id))
-        user = user.scalars().first()
-        if not user:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="User not found"
-            )
+    if post.user_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to update this post"
+        )
 
     updated_data = post_data.model_dump(exclude_unset=True)
     for field, value in updated_data.items():
@@ -101,7 +87,7 @@ async def update_post_partial(post_id: int, post_data: PostUpdate, db: DbSession
     return post
 
 @router.delete("/{post_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_post_on_id(post_id: int, db: DbSession):
+async def delete_post_on_id(post_id: int, db: DbSession, current_user: CurrentUser):
     post = await db.execute(select(Post).where(Post.id == post_id))
     post = post.scalars().first()
 
@@ -109,6 +95,12 @@ async def delete_post_on_id(post_id: int, db: DbSession):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Post not found"
+        )
+
+    if post.user_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to delete this post"
         )
 
     await db.delete(post)

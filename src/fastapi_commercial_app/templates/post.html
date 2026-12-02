@@ -111,7 +111,7 @@
       hideModal,
       showModal,
     } from "/static/js/utils.js";
-    import { getCurrentUser } from "/static/js/auth.js";
+    import { getCurrentUser, getToken } from "/static/js/auth.js";
 
     // Get post ID from Jinja2 template
     const postId = {{ post.id }};
@@ -136,11 +136,12 @@
       delete postData.post_id;
 
       try {
-        // PATCH for partial update (just title and content, not user_id)
+        // PATCH for partial update (just title and content)
         const response = await fetch(`/api/posts/${postId}`, {
           method: "PATCH",
           headers: {
             "Content-Type": "application/json",
+            Authorization: `Bearer ${getToken()}`,
           },
           body: JSON.stringify(postData),
         });
@@ -183,6 +184,9 @@
         // DELETE request - no body needed, post_id is in the URL
         const response = await fetch(`/api/posts/${postId}`, {
           method: "DELETE",
+          headers: {
+            Authorization: `Bearer ${getToken()}`,
+          },
         });
 
         // 204 = No Content (success)

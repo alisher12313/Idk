@@ -10,3 +10,5 @@ epam_l/
 
 #env variables
 .env
+#local database
+*.db
