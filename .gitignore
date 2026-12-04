@@ -12,3 +12,6 @@ epam_l/
 .env
 #local database
 *.db
+
+#uploaded / seeded profile pictures
+src/fastapi_commercial_app/media/profile_pics/*.jpg
