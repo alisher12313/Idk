@@ -16,6 +16,8 @@ from sqlalchemy.orm import selectinload
 from .database.connection_settings import Base, engine, DbSession
 
 from .routers import users, posts
+from .services import post_service, user_service
+from .config import settings
 
 # Base.metadata.create_all(bind=engine)
 @asynccontextmanager
@@ -42,12 +44,17 @@ app.include_router(posts.router, prefix='/api/posts', tags=['posts'])
 @app.get("/", include_in_schema=False, name='home')
 @app.get("/posts", include_in_schema=False, name='posts')
 async def home(request: Request, db: DbSession):
-    result = await db.execute(select(Post).options(selectinload(Post.author)))
-    posts = result.scalars().all()
+    # Same query as GET /api/posts, so "Load More" continues exactly where this page stops.
+    posts, _total, has_more = await post_service.get_posts(db, 0, settings.posts_per_page)
     return templates.TemplateResponse(
         request,
         "home.html",
-        {"posts": posts, "title": "Home"},
+        {
+            "posts": posts,
+            "title": "Home",
+            "limit": settings.posts_per_page,
+            "has_more": has_more,
+        },
     )
 
 @app.get("/posts/{post_id}", include_in_schema=False)
@@ -80,12 +87,19 @@ async def user_posts_page(
             detail="User not found",
         )
 
-    result = await db.execute(select(Post).options(selectinload(Post.author)).where(Post.user_id == user_id))
-    posts = result.scalars().all()
+    # Same query as GET /api/users/{user_id}/posts, so "Load More" continues exactly where this page stops.
+    posts, total, has_more = await user_service.get_posts_by_user(user_id, db, 0, settings.posts_per_page)
     return templates.TemplateResponse(
         request,
         "user_posts.html",
-        {"posts": posts, "user": user, "title": f"{user.username}'s Posts"},
+        {
+            "posts": posts,
+            "user": user,
+            "title": f"{user.username}'s Posts",
+            "total": total,
+            "limit": settings.posts_per_page,
+            "has_more": has_more,
+        },
     )
 
 @app.get("/login", include_in_schema=False)

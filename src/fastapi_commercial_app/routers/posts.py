@@ -1,7 +1,9 @@
-from fastapi import APIRouter, status
+from typing import Annotated
+
+from fastapi import APIRouter, status, Query
 
 from fastapi_commercial_app.database.connection_settings import DbSession
-from fastapi_commercial_app.schemas import PostResponse, PostCreate, PostUpdate
+from fastapi_commercial_app.schemas import PostResponse, PostCreate, PostUpdate, PaginatedPostResponse
 from fastapi_commercial_app.services import post_service
 from fastapi_commercial_app.auth import CurrentUser
 
@@ -11,9 +13,16 @@ router = APIRouter()
 async def create_post(post: PostCreate, current_user: CurrentUser, db: DbSession):
     return await post_service.create_post(post, current_user, db)
 
-@router.get("", response_model=list[PostResponse])
-async def get_posts(db: DbSession):
-    return await post_service.get_posts(db)
+@router.get("", response_model=PaginatedPostResponse)
+async def get_posts(db: DbSession, skip: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=100)] = 10):
+    posts, total, has_next = await post_service.get_posts(db, skip, limit)
+    return PaginatedPostResponse(
+        posts=[PostResponse.model_validate(post) for post in posts],
+        total=total,
+        skip=skip,
+        limit=limit,
+        has_more=has_next
+    )
 
 @router.get("/{post_id}", response_model=PostResponse)
 async def get_post(post_id: int, db: DbSession):

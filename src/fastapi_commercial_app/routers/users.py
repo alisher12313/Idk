@@ -1,11 +1,11 @@
 from typing import Annotated
 
-from fastapi import APIRouter, UploadFile, status
+from fastapi import APIRouter, UploadFile, status, Query
 from fastapi.params import Depends
 from fastapi.security import OAuth2PasswordRequestForm
 
 from fastapi_commercial_app.database.connection_settings import DbSession
-from fastapi_commercial_app.schemas import PostResponse, UserCreate, UserUpdate, UserPublic, UserPrivate
+from fastapi_commercial_app.schemas import PostResponse, UserCreate, UserUpdate, UserPublic, UserPrivate, PaginatedPostResponse
 from fastapi_commercial_app.schemas.user_schema import Token
 from fastapi_commercial_app.services import user_service
 from fastapi_commercial_app.auth import CurrentUser
@@ -32,9 +32,16 @@ async def get_users(db: DbSession):
 async def get_user(user_id: int, db: DbSession):
     return await user_service.get_user(user_id, db)
 
-@router.get("/{user_id}/posts", response_model=list[PostResponse])
-async def get_posts_by_user(user_id: int, db: DbSession):
-    return await user_service.get_posts_by_user(user_id, db)
+@router.get("/{user_id}/posts", response_model=PaginatedPostResponse)
+async def get_posts_by_user(user_id: int, db: DbSession, skip: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=100)] = 10):
+    posts, total, has_next = await user_service.get_posts_by_user(user_id, db, skip, limit)
+    return PaginatedPostResponse(
+        posts=[PostResponse.model_validate(post) for post in posts],
+        total=total,
+        skip=skip,
+        limit=limit,
+        has_more=has_next
+    )
 
 @router.put("/{user_id}", response_model=UserPrivate)
 @router.patch("/{user_id}", response_model=UserPrivate)

@@ -1,5 +1,5 @@
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -21,22 +21,34 @@ async def create_post(post: PostCreate, current_user: User, db: AsyncSession) ->
     return new_post
 
 
-async def get_posts(db: AsyncSession):
-    posts = await db.execute(select(Post).options(selectinload(Post.author)))
-    return posts.scalars().all()
+async def get_posts(db: AsyncSession, skip: int, limit: int):
+    count_result = await db.execute(select(func.count()).select_from(Post))
+    total = count_result.scalar() or 0
+
+    # Newest first; id breaks ties so pages never overlap or skip posts with equal timestamps.
+    result = await db.execute(
+        select(Post)
+        .options(selectinload(Post.author))
+        .order_by(Post.date_posted.desc(), Post.id.desc())
+        .offset(skip)
+        .limit(limit)
+    )
+    posts = result.scalars().all()
+    has_more = skip + len(posts) < total
+    return posts, total, has_more
 
 
 async def get_post(post_id: int, db: AsyncSession) -> Post:
-    post = await db.execute(select(Post).options(selectinload(Post.author)).where(Post.id == post_id))
-    post = post.scalars().first()
+    result = await db.execute(select(Post).options(selectinload(Post.author)).where(Post.id == post_id))
+    post = result.scalars().first()
     if post is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
     return post
 
 
 async def update_post_full(post_id: int, post_data: PostCreate, current_user: User, db: AsyncSession) -> Post:
-    post = await db.execute(select(Post).where(Post.id == post_id))
-    post: Post = post.scalars().first()
+    result = await db.execute(select(Post).where(Post.id == post_id))
+    post = result.scalars().first()
     if not post:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -59,8 +71,8 @@ async def update_post_full(post_id: int, post_data: PostCreate, current_user: Us
 
 
 async def update_post_partial(post_id: int, post_data: PostUpdate, current_user: User, db: AsyncSession) -> Post:
-    post = await db.execute(select(Post).where(Post.id == post_id))
-    post = post.scalars().first()
+    result = await db.execute(select(Post).where(Post.id == post_id))
+    post = result.scalars().first()
 
     if not post:
         raise HTTPException(
@@ -85,8 +97,8 @@ async def update_post_partial(post_id: int, post_data: PostUpdate, current_user:
 
 
 async def delete_post_on_id(post_id: int, current_user: User, db: AsyncSession) -> None:
-    post = await db.execute(select(Post).where(Post.id == post_id))
-    post = post.scalars().first()
+    result = await db.execute(select(Post).where(Post.id == post_id))
+    post = result.scalars().first()
 
     if not post:
         raise HTTPException(

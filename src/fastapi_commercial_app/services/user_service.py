@@ -45,7 +45,7 @@ async def create_user(user: UserCreate, db: AsyncSession) -> User:
 
 async def login_for_access_token(form_data: OAuth2PasswordRequestForm, db: AsyncSession) -> Token:
     result = await db.execute(select(User).where(func.lower(User.email) == form_data.username.lower()))
-    user: User = result.scalars().first()
+    user = result.scalars().first()
 
     if not user or not verify_password(form_data.password, user.password_hash):
         raise HTTPException(
@@ -80,7 +80,7 @@ async def get_user(user_id: int, db: AsyncSession) -> User:
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
 
-async def get_posts_by_user(user_id: int, db: AsyncSession):
+async def get_posts_by_user(user_id: int, db: AsyncSession, skip: int, limit: int):
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalars().first()
     if not user:
@@ -89,9 +89,21 @@ async def get_posts_by_user(user_id: int, db: AsyncSession):
             detail="User not found",
         )
 
-    result = await db.execute(select(Post).options(selectinload(Post.author)).where(Post.user_id == user_id))
+    count_result = await db.execute(select(func.count()).select_from(Post).where(Post.user_id == user_id))
+    total = count_result.scalar() or 0
+
+    # Newest first; id breaks ties so pages never overlap or skip posts with equal timestamps.
+    result = await db.execute(
+        select(Post)
+        .options(selectinload(Post.author))
+        .where(Post.user_id == user_id)
+        .order_by(Post.date_posted.desc(), Post.id.desc())
+        .offset(skip)
+        .limit(limit)
+    )
     posts = result.scalars().all()
-    return posts
+    has_more = skip + len(posts) < total
+    return posts, total, has_more
 
 
 async def update_user_full(user_id: int, update_model: UserUpdate, current_user: User, db: AsyncSession) -> User:
@@ -101,8 +113,8 @@ async def update_user_full(user_id: int, update_model: UserUpdate, current_user:
             detail="Not authorized"
         )
 
-    user= await db.execute(select(User).where(User.id == user_id))
-    user = user.scalars().first()
+    result = await db.execute(select(User).where(User.id == user_id))
+    user = result.scalars().first()
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -110,8 +122,8 @@ async def update_user_full(user_id: int, update_model: UserUpdate, current_user:
         )
 
     if update_model.username is not None and update_model.username.lower() != user.username.lower():
-        existing_user = await db.execute(select(User).where(func.lower(User.username) == update_model.username.lower()))
-        existing_user = existing_user.scalars().first()
+        result = await db.execute(select(User).where(func.lower(User.username) == update_model.username.lower()))
+        existing_user = result.scalars().first()
         if existing_user:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -119,8 +131,8 @@ async def update_user_full(user_id: int, update_model: UserUpdate, current_user:
             )
 
     if update_model.email is not None and update_model.email.lower() != user.email.lower():
-        existing_user = await db.execute(select(User).where(func.lower(User.email) == update_model.email.lower()))
-        existing_user = existing_user.scalars().first()
+        result = await db.execute(select(User).where(func.lower(User.email) == update_model.email.lower()))
+        existing_user = result.scalars().first()
         if existing_user:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -144,8 +156,8 @@ async def delete_user(user_id: int, current_user: User, db: AsyncSession) -> Non
             detail="Not authorized"
         )
 
-    user = await db.execute(select(User).where(User.id == user_id))
-    user: User = user.scalars().first()
+    result = await db.execute(select(User).where(User.id == user_id))
+    user = result.scalars().first()
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
