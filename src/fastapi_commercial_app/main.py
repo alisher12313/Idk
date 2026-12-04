@@ -116,6 +116,25 @@ async def register_page(request: Request):
         {"title": "Register"},
     )
 
+@app.get("/forgot-password", include_in_schema=False)
+async def forgot_password_page(request: Request):
+    return templates.TemplateResponse(
+        request,
+        "forgot_password.html",
+        {"title": "Forgot Password"},
+    )
+
+@app.get("/reset-password", include_in_schema=False)
+async def reset_password_page(request: Request):
+    response = templates.TemplateResponse(
+        request,
+        "reset_password.html",
+        {"title": "Reset Password"},
+    )
+    # The token is in this page's URL; don't leak it to other sites via the Referer header.
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
 @app.get("/account", include_in_schema=False)
 async def account_page(request: Request):
     return templates.TemplateResponse(

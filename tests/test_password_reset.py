@@ -235,6 +235,33 @@ def test_me_password_does_not_clash_with_user_id_routes(client, alice):
     assert change(client, alice, "password123", "changed-pass").status_code == 200
 
 
+# ------------------------------------------------------------- pages
+
+
+def test_forgot_password_page(client):
+    response = client.get("/forgot-password")
+    assert response.status_code == 200
+    assert 'id="forgotPasswordForm"' in response.text
+
+
+def test_reset_password_page_sets_no_referrer(client):
+    response = client.get("/reset-password?token=abc")
+    assert response.status_code == 200
+    assert 'id="resetPasswordForm"' in response.text
+    assert response.headers["referrer-policy"] == "no-referrer"
+
+
+def test_login_page_links_to_forgot_password(client):
+    assert 'href="http://testserver/forgot-password"' in client.get("/login").text
+
+
+def test_account_page_has_working_change_password_form(client):
+    html = client.get("/account").text
+    assert 'id="changePasswordForm"' in html
+    assert "/api/users/me/password" in html
+    assert "coming in a future tutorial" not in html
+
+
 # -------------------------------------------------------- email utils
 
 
