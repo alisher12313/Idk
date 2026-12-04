@@ -6,11 +6,8 @@ from PIL import Image
 
 import fastapi_commercial_app.main as main_module
 from fastapi_commercial_app import image_utils
-from fastapi_commercial_app.image_utils import (
-    InvalidImageError,
-    delete_profile_image,
-    process_profile_image,
-)
+from fastapi_commercial_app.exceptions import BadRequestError, InvalidImageError
+from fastapi_commercial_app.image_utils import delete_profile_image, process_profile_image
 
 from conftest import make_image
 
@@ -180,8 +177,8 @@ def test_decompression_bomb_is_rejected(pics_dir, monkeypatch):
         process_profile_image(make_image(size=(100, 100)))
 
 
-def test_invalid_image_error_is_a_value_error():
-    assert issubclass(InvalidImageError, ValueError)
+def test_invalid_image_error_is_a_bad_request():
+    assert issubclass(InvalidImageError, BadRequestError)
 
 
 # ------------------------------------------------------------------- delete

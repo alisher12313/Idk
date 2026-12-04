@@ -2,11 +2,7 @@ from pathlib import Path
 from fastapi.staticfiles import StaticFiles
 from fastapi import FastAPI, Request, HTTPException, status
 from fastapi.templating import Jinja2Templates
-from fastapi.exceptions import RequestValidationError
-from starlette.exceptions import HTTPException as StarletteHTTPException
 from contextlib import asynccontextmanager
-
-from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 
 from .models import User, Post
 
@@ -18,6 +14,7 @@ from .database.connection_settings import Base, engine, DbSession
 from .routers import users, posts
 from .services import post_service, user_service
 from .config import settings
+from .exceptions import register_exception_handlers
 
 # Base.metadata.create_all(bind=engine)
 @asynccontextmanager
@@ -35,6 +32,7 @@ app.mount('/media', StaticFiles(directory=BASE_DIR / 'media'), name='media')
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 app.include_router(users.router, prefix='/api/users', tags=['users'])
 app.include_router(posts.router, prefix='/api/posts', tags=['posts'])
+register_exception_handlers(app, templates)
 
 
 # ============================================================
@@ -124,42 +122,4 @@ async def account_page(request: Request):
         request,
         "account.html",
         {"title": "Account"},
-    )
-
-# ============================================================
-# Exception handlers
-# ============================================================
-
-@app.exception_handler(StarletteHTTPException)
-async def general_http_exception_handler(request: Request, exception: StarletteHTTPException):
-    message = (
-        exception.detail if exception.detail else "An error occurred. Please check your request again"
-    )
-
-    if request.url.path.startswith("/api"):
-        return await http_exception_handler(request, exception)
-
-    return templates.TemplateResponse(
-        request, "error.html", {
-            "status_code": exception.status_code,
-            "title": exception.status_code,
-            "message": message
-        },
-        status_code=exception.status_code
-    )
-
-@app.exception_handler(RequestValidationError)
-async def validation_exception_handler(request: Request, exception: RequestValidationError):
-    if request.url.path.startswith('/api'):
-      return await request_validation_exception_handler(request, exception)
-
-    return templates.TemplateResponse(
-        request,
-        "error.html",
-        {
-            "status_code": status.HTTP_422_UNPROCESSABLE_CONTENT,
-            "title": status.HTTP_422_UNPROCESSABLE_CONTENT,
-            "message": "Invalid request. Please check your input and try again"
-        },
-        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT
     )

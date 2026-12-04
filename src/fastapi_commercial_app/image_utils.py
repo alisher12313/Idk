@@ -4,16 +4,14 @@ from pathlib import Path
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from fastapi_commercial_app.exceptions import InvalidImageError
+
 # Anchored to the package so it matches the "/media" mount in main.py,
 # regardless of the directory the server is started from.
 PROFILE_PICS_DIR = Path(__file__).resolve().parent / "media" / "profile_pics"
 
 PROFILE_IMAGE_SIZE = (300, 300)
 ALLOWED_FORMATS = ("JPEG", "PNG", "GIF", "WEBP")
-
-
-class InvalidImageError(ValueError):
-    """The uploaded bytes are not a usable image in one of the allowed formats."""
 
 
 def _flatten_to_rgb(img: Image.Image) -> Image.Image:
