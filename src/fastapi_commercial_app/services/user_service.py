@@ -1,8 +1,9 @@
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from typing import NamedTuple
 
 from fastapi import UploadFile
 from fastapi.security import OAuth2PasswordRequestForm
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from starlette.concurrency import run_in_threadpool
@@ -17,11 +18,34 @@ from fastapi_commercial_app.exceptions import (
     NotFoundError,
     PermissionDeniedError,
 )
-from fastapi_commercial_app.models import Post, User
-from fastapi_commercial_app.schemas import UserCreate, UserUpdate
+from fastapi_commercial_app.models import PasswordResetToken, Post, User
+from fastapi_commercial_app.schemas import (
+    ChangePasswordRequest,
+    ForgotPasswordRequest,
+    ResetPasswordRequest,
+    UserCreate,
+    UserUpdate,
+)
 from fastapi_commercial_app.schemas.user_schema import Token
-from fastapi_commercial_app.auth import create_access_token, hash_password, verify_password
+from fastapi_commercial_app.auth import (
+    create_access_token,
+    generate_reset_token,
+    hash_password,
+    hash_reset_token,
+    verify_password,
+)
 from fastapi_commercial_app.image_utils import delete_profile_image, process_profile_image
+
+FORGOT_PASSWORD_MESSAGE = "If an account exists with this email, you will receive password reset instructions."
+INVALID_RESET_TOKEN = "Invalid or expired reset token"
+
+
+class PasswordResetEmail(NamedTuple):
+    """What the caller needs to send the reset email (plain values, safe to use after the session closes)."""
+    to_email: str
+    username: str
+    token: str
+
 
 async def create_user(user: UserCreate, db: AsyncSession) -> User:
     result = await db.execute(select(User).where(func.lower(User.username) == user.username.lower()))
@@ -200,3 +224,66 @@ async def delete_profile_picture(user_id: int, current_user: User, db: AsyncSess
 
     return current_user
 
+
+async def forgot_password(request_data: ForgotPasswordRequest, db: AsyncSession) -> PasswordResetEmail | None:
+    """Create a reset token for the account, if there is one.
+
+    Returns None for unknown emails; the caller must respond identically either way,
+    so the endpoint can't be used to find out which emails are registered.
+    """
+    result = await db.execute(select(User).where(func.lower(User.email) == request_data.email.lower()))
+    user = result.scalars().first()
+    if not user:
+        return None
+
+    # Only the newest link works: requesting again invalidates earlier ones.
+    await db.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id))
+
+    token = generate_reset_token()
+    db.add(PasswordResetToken(
+        user_id=user.id,
+        token_hash=hash_reset_token(token),
+        expires_at=datetime.now(UTC) + timedelta(minutes=settings.reset_token_expire_minutes),
+    ))
+    email = PasswordResetEmail(to_email=user.email, username=user.username, token=token)
+    await db.commit()
+
+    return email
+
+
+async def reset_password(request_data: ResetPasswordRequest, db: AsyncSession) -> None:
+    result = await db.execute(
+        select(PasswordResetToken).where(PasswordResetToken.token_hash == hash_reset_token(request_data.token))
+    )
+    reset_token = result.scalars().first()
+    if not reset_token:
+        raise BadRequestError(INVALID_RESET_TOKEN)
+
+    # SQLite drops the timezone on read; the value was stored in UTC.
+    expires_at = reset_token.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    if expires_at < datetime.now(UTC):
+        await db.delete(reset_token)
+        await db.commit()
+        raise BadRequestError(INVALID_RESET_TOKEN)
+
+    result = await db.execute(select(User).where(User.id == reset_token.user_id))
+    user = result.scalars().first()
+    if not user:
+        raise BadRequestError(INVALID_RESET_TOKEN)
+
+    user.password_hash = hash_password(request_data.new_password)
+    # Single use: the token (and any other outstanding one) dies with the reset.
+    await db.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id))
+    await db.commit()
+
+
+async def change_password(password_data: ChangePasswordRequest, current_user: User, db: AsyncSession) -> None:
+    if not verify_password(password_data.current_password, current_user.password_hash):
+        raise BadRequestError("Current password is incorrect")
+
+    current_user.password_hash = hash_password(password_data.new_password)
+    # A reset link requested before the change must not be able to undo it.
+    await db.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == current_user.id))
+    await db.commit()

@@ -1,3 +1,5 @@
+import hashlib
+import secrets
 from datetime import datetime, timedelta, UTC
 
 import jwt
@@ -21,6 +23,14 @@ def hash_password(password: str) -> str:
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     return password_hash.verify(plain_password, hashed_password)
+
+def generate_reset_token() -> str:
+    # 32 random bytes from the OS CSPRNG: unguessable, URL-safe for the email link
+    return secrets.token_urlsafe(32)
+
+def hash_reset_token(token: str) -> str:
+    # A fast hash is fine here (unlike passwords): the token is already 256 bits of randomness
+    return hashlib.sha256(token.encode()).hexdigest()
 
 def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
     to_encode = data.copy()

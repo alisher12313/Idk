@@ -8,7 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from ..database.connection_settings import Base
 
 if TYPE_CHECKING:
-    from . import Post
+    from . import PasswordResetToken, Post
 
 
 class User(Base):
@@ -21,6 +21,7 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(200), nullable=False)
 
     posts: Mapped[list[Post]] = relationship(back_populates='author', cascade='all, delete-orphan')
+    reset_tokens: Mapped[list[PasswordResetToken]] = relationship(back_populates='user', cascade='all, delete-orphan')
 
     @property
     def image_path(self) -> str:

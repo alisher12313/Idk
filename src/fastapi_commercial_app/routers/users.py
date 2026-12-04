@@ -1,14 +1,26 @@
 from typing import Annotated
 
-from fastapi import APIRouter, UploadFile, status, Query
+from fastapi import APIRouter, BackgroundTasks, UploadFile, status, Query
 from fastapi.params import Depends
 from fastapi.security import OAuth2PasswordRequestForm
 
 from fastapi_commercial_app.database.connection_settings import DbSession
-from fastapi_commercial_app.schemas import PostResponse, UserCreate, UserUpdate, UserPublic, UserPrivate, PaginatedPostResponse
+from fastapi_commercial_app.schemas import (
+    PostResponse,
+    UserCreate,
+    UserUpdate,
+    UserPublic,
+    UserPrivate,
+    PaginatedPostResponse,
+    ForgotPasswordRequest,
+    ResetPasswordRequest,
+    ChangePasswordRequest,
+    MessageResponse,
+)
 from fastapi_commercial_app.schemas.user_schema import Token
 from fastapi_commercial_app.services import user_service
 from fastapi_commercial_app.auth import CurrentUser
+from fastapi_commercial_app.email_utils import send_password_reset_email
 
 router = APIRouter()
 
@@ -23,6 +35,24 @@ async def login_for_access_token(form_data: Annotated[OAuth2PasswordRequestForm,
 @router.post("/me", response_model=UserPrivate)
 async def get_current_user(current_user: CurrentUser):
     return current_user
+
+@router.post("/forgot-password", response_model=MessageResponse, status_code=status.HTTP_202_ACCEPTED)
+async def forgot_password(request_data: ForgotPasswordRequest, background_tasks: BackgroundTasks, db: DbSession):
+    reset_email = await user_service.forgot_password(request_data, db)
+    if reset_email:
+        # Sent after the response goes out, so the client doesn't wait on the mail server.
+        background_tasks.add_task(send_password_reset_email, *reset_email)
+    return MessageResponse(message=user_service.FORGOT_PASSWORD_MESSAGE)
+
+@router.post("/reset-password", response_model=MessageResponse)
+async def reset_password(request_data: ResetPasswordRequest, db: DbSession):
+    await user_service.reset_password(request_data, db)
+    return MessageResponse(message="Password reset successfully. You can now log in with your new password.")
+
+@router.patch("/me/password", response_model=MessageResponse)
+async def change_password(password_data: ChangePasswordRequest, current_user: CurrentUser, db: DbSession):
+    await user_service.change_password(password_data, current_user, db)
+    return MessageResponse(message="Password changed successfully")
 
 @router.get("", response_model=list[UserPublic])
 async def get_users(db: DbSession):

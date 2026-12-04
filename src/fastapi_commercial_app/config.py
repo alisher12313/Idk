@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -14,5 +16,19 @@ class Settings(BaseSettings):
     max_upload_size_bytes: int = 5*1024*1024
 
     posts_per_page: int = 10
+
+    reset_token_expire_minutes: int = 60
+
+    # "smtp" sends real email; "console" just logs it (handy for local development without a mail server)
+    mail_backend: Literal['smtp', 'console'] = 'smtp'
+    mail_server: str = 'localhost'
+    mail_port: int = 587
+    mail_username: str = ''
+    mail_password: SecretStr = SecretStr('')
+    mail_from: str = 'noreply@example.com'
+    mail_use_tls: bool = True
+
+    # Base URL used to build the link in the reset email; `fastapi dev` serves on port 8000
+    frontend_url: str = 'http://localhost:8000'
 
 settings = Settings()
