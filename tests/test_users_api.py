@@ -236,3 +236,69 @@ def test_profile_update_keeps_picture(client, alice):
     filename = upload(client, alice, make_image()).json()["image_file"]
     response = client.patch(f"/api/users/{alice['id']}", json={"username": "alice2"}, headers=alice["headers"])
     assert response.json()["image_file"] == filename
+
+
+# ------------------------------------------------------- delete picture
+
+
+def delete_picture(client, user, user_id=None):
+    return client.delete(f"/api/users/{user_id or user['id']}/picture", headers=user["headers"])
+
+
+def test_delete_picture_resets_to_default_and_removes_file(client, alice, pics_dir):
+    filename = upload(client, alice, make_image()).json()["image_file"]
+
+    response = delete_picture(client, alice)
+
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["image_file"] is None
+    assert data["image_path"] == "/static/profile_pics/default.jpg"
+    assert not (pics_dir / filename).exists()
+    assert me(client, alice)["image_file"] is None
+
+
+def test_delete_picture_when_none_is_400(client, alice):
+    response = delete_picture(client, alice)
+    assert response.status_code == 400
+    assert response.json()["detail"] == "No profile picture to delete"
+
+
+def test_delete_picture_twice_is_400_the_second_time(client, alice):
+    upload(client, alice, make_image())
+    assert delete_picture(client, alice).status_code == 200
+    assert delete_picture(client, alice).status_code == 400
+
+
+def test_cannot_delete_another_users_picture(client, alice, bob, pics_dir):
+    filename = upload(client, bob, make_image()).json()["image_file"]
+
+    response = delete_picture(client, alice, user_id=bob["id"])
+
+    assert response.status_code == 403
+    assert (pics_dir / filename).exists()
+    assert me(client, bob)["image_file"] == filename
+
+
+def test_delete_picture_requires_authentication(client, alice):
+    upload(client, alice, make_image())
+    response = client.delete(f"/api/users/{alice['id']}/picture")
+    assert response.status_code == 401
+
+
+def test_delete_picture_keeps_missing_file_from_failing(client, alice, pics_dir):
+    filename = upload(client, alice, make_image()).json()["image_file"]
+    (pics_dir / filename).unlink()  # file vanished from disk; DB still references it
+
+    response = delete_picture(client, alice)
+
+    assert response.status_code == 200
+    assert response.json()["image_file"] is None
+
+
+def test_can_upload_again_after_deleting(client, alice, pics_dir):
+    upload(client, alice, make_image())
+    delete_picture(client, alice)
+    response = upload(client, alice, make_image())
+    assert response.status_code == 200
+    assert (pics_dir / response.json()["image_file"]).exists()
