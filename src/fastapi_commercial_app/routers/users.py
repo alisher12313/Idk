@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, status, UploadFile
 from fastapi.params import Depends
 from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload
@@ -11,8 +11,13 @@ from fastapi_commercial_app.database.connection_settings import DbSession
 from datetime import timedelta
 from fastapi.security import OAuth2PasswordRequestForm
 
+from starlette.concurrency import run_in_threadpool
+
+from fastapi_commercial_app.image_utils import InvalidImageError, delete_profile_image, process_profile_image
+
+
 from fastapi_commercial_app.config import settings
-from fastapi_commercial_app.auth import create_access_token, verify_access_token, hash_password, verify_password, \
+from fastapi_commercial_app.auth import create_access_token, hash_password, verify_password, \
     CurrentUser
 from fastapi_commercial_app.schemas.user_schema import Token
 
@@ -133,6 +138,8 @@ async def update_user_full(user_id: int, update_model: UserUpdate, current_user:
             )
 
     for key, value in update_model.model_dump(exclude_unset=True).items():
+        if key == "email" and value is not None:
+            value = value.lower()
         setattr(user, key, value)
 
     await db.commit()
@@ -148,12 +155,57 @@ async def delete_user(user_id: int, current_user: CurrentUser, db: DbSession):
         )
 
     user = await db.execute(select(User).where(User.id == user_id))
-    user = user.scalars().first()
+    user: User = user.scalars().first()
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found"
         )
 
+    old_filename = user.image_file
+
     await db.delete(user)
     await db.commit()
+
+    delete_profile_image(old_filename)
+
+@router.patch("/{user_id}/picture", response_model=UserPrivate)
+async def upload_profile_picture(user_id: int, file: UploadFile, current_user: CurrentUser, db: DbSession):
+    if current_user.id != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to update profile picture"
+        )
+
+    # Read at most one byte past the limit so an oversized upload is never fully loaded into memory.
+    content = await file.read(settings.max_upload_size_bytes + 1)
+
+    if len(content) > settings.max_upload_size_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"File too large. Maximum size is {settings.max_upload_size_bytes // (1024 * 1024)} MB"
+        )
+
+    try:
+        new_filename = await run_in_threadpool(process_profile_image, content)
+    except InvalidImageError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid image file. Must be JPEG, PNG, GIF, WebP"
+        ) from e
+
+    old_filename = current_user.image_file
+
+    current_user.image_file = new_filename
+    try:
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        delete_profile_image(new_filename)
+        raise
+    await db.refresh(current_user)
+
+    if old_filename:
+        delete_profile_image(old_filename)
+
+    return current_user
