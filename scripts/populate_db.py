@@ -1,10 +1,11 @@
-"""Seed the database with users (with profile pictures) and lots of posts.
+"""Seed the database with authors (with profile pictures) and lots of posts with likes.
 
-Run from the repository root so it uses the same ./blog.db and .env as the app:
+Uses DATABASE_URL from .env, like the app. The schema is owned by Alembic, so migrate first:
 
-    uv run python scripts/populate_db.py            # 6 users, 150 posts
+    uv run alembic upgrade head
+    uv run python scripts/populate_db.py            # 6 authors, 150 posts
     uv run python scripts/populate_db.py --posts 500
-    uv run python scripts/populate_db.py --reset    # wipe existing users/posts/pictures first
+    uv run python scripts/populate_db.py --reset    # wipe ALL users/posts/tokens/pictures first
 
 Every seeded user's password is "password123"; log in with e.g. corey@example.com.
 """
@@ -12,27 +13,29 @@ Every seeded user's password is "password123"; log in with e.g. corey@example.co
 import argparse
 import asyncio
 import random
+import sys
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 
 from PIL import Image, ImageDraw, ImageFont
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, inspect, select, text
 
-from fastapi_commercial_app.database.connection_settings import AsyncSessionLocal, Base, engine
-from fastapi_commercial_app.models import Post, User
+from fastapi_commercial_app.database.connection_settings import AsyncSessionLocal, engine
+from fastapi_commercial_app.models import PasswordResetToken, Post, User
 from fastapi_commercial_app.auth import hash_password
 from fastapi_commercial_app.image_utils import delete_profile_image, process_profile_image
 
 PASSWORD = "password123"
 
-# (username, avatar background); the last one keeps the default picture on purpose.
+# (username, avatar background, popularity); the last author keeps the default picture on purpose.
+# Popularity scales how many likes an author's posts tend to get, so "most liked" has a clear answer.
 USERS = [
-    ("corey", (52, 101, 164)),
-    ("jane", (204, 85, 0)),
-    ("sam", (46, 139, 87)),
-    ("lena", (142, 68, 173)),
-    ("omar", (192, 57, 43)),
-    ("kim", None),
+    ("corey", (52, 101, 164), 3.0),
+    ("jane", (204, 85, 0), 2.0),
+    ("sam", (46, 139, 87), 1.0),
+    ("lena", (142, 68, 173), 1.5),
+    ("omar", (192, 57, 43), 0.8),
+    ("kim", None, 0.5),
 ]
 
 TOPICS = [
@@ -84,27 +87,46 @@ def make_post(rng: random.Random) -> tuple[str, str]:
     return title, "\n\n".join(paragraphs)
 
 
+def make_likes(rng: random.Random, popularity: float) -> int:
+    # Most posts get a handful of likes, a few get a lot (exponential tail), like real feeds.
+    return min(int(rng.expovariate(1 / 12) * popularity), 999)
+
+
+async def check_schema() -> None:
+    def has_likes_column(sync_conn) -> bool:
+        inspector = inspect(sync_conn)
+        return inspector.has_table("posts") and any(c["name"] == "likes" for c in inspector.get_columns("posts"))
+
+    async with engine.connect() as conn:
+        if not await conn.run_sync(has_likes_column):
+            sys.exit("Database schema is not up to date. Run `uv run alembic upgrade head` first.")
+
+
 async def reset(session) -> None:
     filenames = (await session.execute(select(User.image_file).where(User.image_file.is_not(None)))).scalars().all()
-    await session.execute(delete(Post))
-    await session.execute(delete(User))
+    if session.bind.dialect.name == "postgresql":
+        # Also restarts the id sequences, so seeded ids start at 1 again.
+        await session.execute(text("TRUNCATE password_reset_tokens, posts, users RESTART IDENTITY"))
+    else:
+        # Children before parents: bulk deletes skip the ORM cascade, and foreign keys would refuse.
+        await session.execute(delete(PasswordResetToken))
+        await session.execute(delete(Post))
+        await session.execute(delete(User))
     await session.commit()
     for filename in filenames:
         delete_profile_image(filename)
-    print(f"Removed existing users, posts and {len(filenames)} profile picture(s).")
+    print(f"Removed existing users, posts, reset tokens and {len(filenames)} profile picture(s).")
 
 
 async def populate(post_count: int, do_reset: bool, seed: int) -> None:
     rng = random.Random(seed)
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    await check_schema()
 
     async with AsyncSessionLocal() as session:
         if do_reset:
             await reset(session)
 
-        emails = [f"{name}@example.com" for name, _ in USERS]
+        emails = [f"{name}@example.com" for name, _, _ in USERS]
         existing = (await session.execute(select(func.count()).select_from(User).where(User.email.in_(emails)))).scalar_one()
         if existing:
             print("Seed users already exist. Run with --reset to recreate them.")
@@ -112,11 +134,12 @@ async def populate(post_count: int, do_reset: bool, seed: int) -> None:
 
         password_hash = hash_password(PASSWORD)  # one hash is enough for throwaway seed accounts
         users = []
-        for name, color in USERS:
+        for name, color, _ in USERS:
             image_file = process_profile_image(make_avatar(name[0], color)) if color else None
             users.append(User(username=name, email=f"{name}@example.com", password_hash=password_hash, image_file=image_file))
         session.add_all(users)
         await session.flush()
+        popularity = {user.id: pop for user, (_, _, pop) in zip(users, USERS)}
 
         # Spread posts over the last ~year, one every ~2.5 days, so ordering by date is meaningful.
         now = datetime.now(UTC)
@@ -124,14 +147,21 @@ async def populate(post_count: int, do_reset: bool, seed: int) -> None:
         for i in range(post_count):
             title, content = make_post(rng)
             posted = now - timedelta(hours=i * 60 + rng.randint(0, 59), minutes=rng.randint(0, 59))
-            posts.append(Post(title=title, content=content, user_id=rng.choice(users).id, date_posted=posted))
+            author = rng.choice(users)
+            posts.append(Post(
+                title=title,
+                content=content,
+                user_id=author.id,
+                date_posted=posted,
+                likes=make_likes(rng, popularity[author.id]),
+            ))
         session.add_all(posts)
+        total_likes = sum(p.likes for p in posts)
 
         await session.commit()
 
-    await engine.dispose()
-
-    print(f"Created {len(USERS)} users ({sum(1 for _, c in USERS if c)} with profile pictures) and {post_count} posts.")
+    print(f"Created {len(USERS)} authors ({sum(1 for _, c, _ in USERS if c)} with profile pictures), "
+          f"{post_count} posts and {total_likes} likes.")
     print(f"Log in with any of {', '.join(emails)} / {PASSWORD}")
 
 
@@ -141,7 +171,14 @@ def main() -> None:
     parser.add_argument("--reset", action="store_true", help="delete all users, posts and their pictures first")
     parser.add_argument("--seed", type=int, default=42, help="random seed for reproducible data")
     args = parser.parse_args()
-    asyncio.run(populate(args.posts, args.reset, args.seed))
+    asyncio.run(run(args.posts, args.reset, args.seed))
+
+
+async def run(post_count: int, do_reset: bool, seed: int) -> None:
+    try:
+        await populate(post_count, do_reset, seed)
+    finally:
+        await engine.dispose()
 
 
 if __name__ == "__main__":

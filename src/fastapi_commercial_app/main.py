@@ -6,10 +6,10 @@ from contextlib import asynccontextmanager
 
 from .models import User, Post
 
-from sqlalchemy import select, func
+from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from .database.connection_settings import Base, engine, DbSession
+from .database.connection_settings import engine, DbSession
 
 from .routers import users, posts
 from .services import post_service, user_service
@@ -19,8 +19,6 @@ from .exceptions import register_exception_handlers
 # Base.metadata.create_all(bind=engine)
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
     yield
     await engine.dispose()
 
