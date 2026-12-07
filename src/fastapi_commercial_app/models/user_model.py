@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from ..config import settings
 from ..database.connection_settings import Base
 
 if TYPE_CHECKING:
@@ -26,5 +27,5 @@ class User(Base):
     @property
     def image_path(self) -> str:
         if self.image_file:
-            return f"/media/profile_pics/{self.image_file}"
+            return f"{settings.s3_endpoint_url}/{settings.s3_bucket_name}/profile_pics/{self.image_file}"
         return "/static/profile_pics/default.jpg"

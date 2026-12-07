@@ -39,3 +39,6 @@ class FileTooLargeError(BadRequestError):
 
 class InvalidImageError(BadRequestError):
     """The uploaded bytes are not a usable image in one of the allowed formats."""
+
+class S3StorageError(AppError):
+    """The S3 file storage could not be reached or refused the request."""

@@ -23,7 +23,7 @@ from sqlalchemy import delete, func, inspect, select, text
 from fastapi_commercial_app.database.connection_settings import AsyncSessionLocal, engine
 from fastapi_commercial_app.models import PasswordResetToken, Post, User
 from fastapi_commercial_app.auth import hash_password
-from fastapi_commercial_app.image_utils import delete_profile_image, process_profile_image
+from fastapi_commercial_app.image_utils import delete_profile_image, process_profile_image, upload_profile_image
 
 PASSWORD = "password123"
 
@@ -114,7 +114,7 @@ async def reset(session) -> None:
         await session.execute(delete(User))
     await session.commit()
     for filename in filenames:
-        delete_profile_image(filename)
+        await delete_profile_image(filename)
     print(f"Removed existing users, posts, reset tokens and {len(filenames)} profile picture(s).")
 
 
@@ -135,7 +135,10 @@ async def populate(post_count: int, do_reset: bool, seed: int) -> None:
         password_hash = hash_password(PASSWORD)  # one hash is enough for throwaway seed accounts
         users = []
         for name, color, _ in USERS:
-            image_file = process_profile_image(make_avatar(name[0], color)) if color else None
+            image_file = None
+            if color:
+                image_bytes, image_file = process_profile_image(make_avatar(name[0], color))
+                await upload_profile_image(image_bytes, image_file)
             users.append(User(username=name, email=f"{name}@example.com", password_hash=password_hash, image_file=image_file))
         session.add_all(users)
         await session.flush()

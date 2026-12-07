@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     mail_from: str = 'noreply@example.com'
     mail_use_tls: bool = True
 
+    s3_bucket_name: str
+    s3_region: str = 'us-east-1'
+    s3_access_key: SecretStr | None = None
+    s3_secret_access_key: SecretStr | None = None
+    s3_endpoint_url: str | None = None
+
     # Base URL used to build the link in the reset email; `fastapi dev` serves on port 8000
     frontend_url: str = 'http://localhost:8000'
 

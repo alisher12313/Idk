@@ -1,63 +1,79 @@
+import logging
 import uuid
 from io import BytesIO
 from pathlib import Path
+
+import boto3
+from botocore.exceptions import BotoCoreError, ClientError
+from starlette.concurrency import run_in_threadpool
+
+from fastapi_commercial_app.config import settings
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from fastapi_commercial_app.exceptions import InvalidImageError
 
-# Anchored to the package so it matches the "/media" mount in main.py,
-# regardless of the directory the server is started from.
-PROFILE_PICS_DIR = Path(__file__).resolve().parent / "media" / "profile_pics"
+logger = logging.getLogger(__name__)
 
-PROFILE_IMAGE_SIZE = (300, 300)
-ALLOWED_FORMATS = ("JPEG", "PNG", "GIF", "WEBP")
+# "Folder" in the bucket; User.image_path builds the URL with the same prefix.
+S3_PREFIX = "profile_pics/"
 
+def _get_s3_client():
+    return boto3.client(
+        's3',
+        region_name=settings.s3_region,
+        aws_access_key_id=settings.s3_access_key.get_secret_value() if settings.s3_access_key else None,
+        aws_secret_access_key=settings.s3_secret_access_key.get_secret_value() if settings.s3_secret_access_key else None,
+        endpoint_url=settings.s3_endpoint_url
+    )
 
-def _flatten_to_rgb(img: Image.Image) -> Image.Image:
-    has_alpha = img.mode in ("RGBA", "LA", "PA") or (img.mode == "P" and "transparency" in img.info)
-    if has_alpha:
-        # JPEG has no alpha channel: composite onto white instead of letting
-        # transparent pixels turn into whatever colour they hide (often black).
-        rgba = img.convert("RGBA")
-        background = Image.new("RGB", rgba.size, (255, 255, 255))
-        background.paste(rgba, mask=rgba.getchannel("A"))
-        return background
-    if img.mode != "RGB":
-        return img.convert("RGB")
-    return img
-
-
-def _decode(content: bytes) -> Image.Image:
+def process_profile_image(content: bytes) -> tuple[bytes, str]:
     try:
-        with Image.open(BytesIO(content), formats=ALLOWED_FORMATS) as original:
-            original.load()
-            # exif_transpose returns a new image, so it outlives the `with` block.
-            return ImageOps.exif_transpose(original)
-    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, SyntaxError, ValueError) as e:
+        with Image.open(BytesIO(content)) as original:
+            img = ImageOps.exif_transpose(original)
+            img = img.convert("RGB")
+            img = ImageOps.fit(img, (300, 300), method=Image.Resampling.LANCZOS)
+    except (UnidentifiedImageError, OSError) as e:
+        # Not an image, or a broken one: the service turns this into a 400 response.
         raise InvalidImageError(str(e)) from e
 
-
-def process_profile_image(content: bytes) -> str:
-    img = _decode(content)
-
-    # Convert before resizing: palette images can only be resized with NEAREST.
-    img = _flatten_to_rgb(img)
-    img = ImageOps.fit(img, PROFILE_IMAGE_SIZE, method=Image.Resampling.LANCZOS)
-
     filename = f"{uuid.uuid4().hex}.jpg"
-    PROFILE_PICS_DIR.mkdir(parents=True, exist_ok=True)
-    img.save(PROFILE_PICS_DIR / filename, "JPEG", quality=85, optimize=True)
 
-    return filename
+    output = BytesIO()
+    img.save(output, "JPEG", quality=85, optimize=True)
+    output.seek(0)
 
+    return output.read(), filename
 
-def delete_profile_image(filename: str | None) -> None:
+def _upload_to_s3(file_bytes: bytes, key: str) -> None:
+    s3 = _get_s3_client()
+    s3.upload_fileobj(
+        BytesIO(file_bytes),
+        settings.s3_bucket_name,
+        key,
+        ExtraArgs={"ContentType": "image/jpeg"}
+    )
+
+def _delete_from_s3(key: str) -> None:
+    s3 = _get_s3_client()
+    s3.delete_object(Bucket=settings.s3_bucket_name, Key=key)
+
+async def upload_profile_image(file_bytes: bytes, filename: str) -> None:
+    key = f"{S3_PREFIX}{filename}"
+    await run_in_threadpool(_upload_to_s3, file_bytes, key)
+
+async def delete_profile_image(filename: str | None) -> None:
     if not filename:
         return
 
-    # Only ever delete a plain file name inside PROFILE_PICS_DIR.
+    # Only plain file names: "../x" or "a/b.jpg" would point outside the profile_pics/ prefix.
     if Path(filename).name != filename:
         return
 
-    (PROFILE_PICS_DIR / filename).unlink(missing_ok=True)
+    key = f"{S3_PREFIX}{filename}"
+    try:
+        await run_in_threadpool(_delete_from_s3, key)
+    except (ClientError, BotoCoreError):
+        # Deletes run after the database change is saved: a leftover file in the bucket
+        # is harmless, failing the user's request over it is not.
+        logger.warning("Could not delete %s from S3", key, exc_info=True)

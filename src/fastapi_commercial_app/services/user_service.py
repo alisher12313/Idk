@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import UploadFile
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import delete, func, select
@@ -17,6 +18,7 @@ from fastapi_commercial_app.exceptions import (
     InvalidImageError,
     NotFoundError,
     PermissionDeniedError,
+    S3StorageError,
 )
 from fastapi_commercial_app.models import PasswordResetToken, Post, User
 from fastapi_commercial_app.schemas import (
@@ -34,7 +36,7 @@ from fastapi_commercial_app.auth import (
     hash_reset_token,
     verify_password,
 )
-from fastapi_commercial_app.image_utils import delete_profile_image, process_profile_image
+from fastapi_commercial_app.image_utils import delete_profile_image, process_profile_image, upload_profile_image
 
 FORGOT_PASSWORD_MESSAGE = "If an account exists with this email, you will receive password reset instructions."
 INVALID_RESET_TOKEN = "Invalid or expired reset token"
@@ -172,7 +174,7 @@ async def delete_user(user_id: int, current_user: User, db: AsyncSession) -> Non
     await db.delete(user)
     await db.commit()
 
-    delete_profile_image(old_filename)
+    await delete_profile_image(old_filename)
 
 
 async def upload_profile_picture(user_id: int, file: UploadFile, current_user: User, db: AsyncSession) -> User:
@@ -186,9 +188,14 @@ async def upload_profile_picture(user_id: int, file: UploadFile, current_user: U
         raise FileTooLargeError(f"File too large. Maximum size is {settings.max_upload_size_bytes // (1024 * 1024)} MB")
 
     try:
-        new_filename = await run_in_threadpool(process_profile_image, content)
+        process_bytes, new_filename = await run_in_threadpool(process_profile_image, content)
     except InvalidImageError as e:
         raise InvalidImageError("Invalid image file. Must be JPEG, PNG, GIF, WebP") from e
+
+    try:
+        await upload_profile_image(process_bytes, new_filename)
+    except (ClientError, BotoCoreError) as err:
+        raise S3StorageError("Could not save the picture right now. Please try again later.") from err
 
     old_filename = current_user.image_file
 
@@ -197,12 +204,12 @@ async def upload_profile_picture(user_id: int, file: UploadFile, current_user: U
         await db.commit()
     except Exception:
         await db.rollback()
-        delete_profile_image(new_filename)
+        await delete_profile_image(new_filename)
         raise
     await db.refresh(current_user)
 
     if old_filename:
-        delete_profile_image(old_filename)
+        await delete_profile_image(old_filename)
 
     return current_user
 
@@ -220,7 +227,7 @@ async def delete_profile_picture(user_id: int, current_user: User, db: AsyncSess
     await db.commit()
     await db.refresh(current_user)
 
-    delete_profile_image(old_filename)
+    await delete_profile_image(old_filename)
 
     return current_user
 

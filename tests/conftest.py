@@ -3,6 +3,9 @@ from contextlib import asynccontextmanager
 from io import BytesIO
 
 os.environ.setdefault("SECRET_KEY", "pytest-only-secret-key-not-used-anywhere-else")
+# Real env vars beat .env, so tests never build URLs for (or talk to) your actual bucket.
+os.environ.setdefault("S3_ENDPOINT_URL", "http://s3.test")
+os.environ.setdefault("S3_BUCKET_NAME", "test-bucket")
 
 import pytest
 from fastapi.testclient import TestClient
@@ -24,10 +27,21 @@ def make_image(fmt: str = "PNG", size=(400, 400), mode: str = "RGB", color=(200,
 
 @pytest.fixture
 def pics_dir(tmp_path, monkeypatch):
-    """Redirect saved profile pictures to a throwaway directory."""
-    directory = tmp_path / "profile_pics"
-    monkeypatch.setattr(image_utils, "PROFILE_PICS_DIR", directory)
-    return directory
+    """Fake S3 bucket: an object with key "profile_pics/x.jpg" becomes the file tmp_path/profile_pics/x.jpg.
+
+    Returns the profile_pics directory, so tests can check which pictures are "in the bucket".
+    """
+    def fake_upload(file_bytes: bytes, key: str) -> None:
+        path = tmp_path / key
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(file_bytes)
+
+    def fake_delete(key: str) -> None:
+        (tmp_path / key).unlink(missing_ok=True)
+
+    monkeypatch.setattr(image_utils, "_upload_to_s3", fake_upload)
+    monkeypatch.setattr(image_utils, "_delete_from_s3", fake_delete)
+    return tmp_path / "profile_pics"
 
 
 @pytest.fixture

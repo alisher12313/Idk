@@ -7,5 +7,6 @@ from .errors import (
     InvalidImageError,
     NotFoundError,
     PermissionDeniedError,
+    S3StorageError,
 )
 from .handlers import register_exception_handlers

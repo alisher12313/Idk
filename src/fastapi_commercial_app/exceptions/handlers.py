@@ -11,6 +11,7 @@ from .errors import (
     BadRequestError,
     NotFoundError,
     PermissionDeniedError,
+    S3StorageError,
 )
 
 # Domain error -> HTTP status. Subclasses inherit their parent's status
@@ -21,6 +22,7 @@ STATUS_CODES: dict[type[AppError], int] = {
     AuthenticationError: status.HTTP_401_UNAUTHORIZED,
     AlreadyExistsError: status.HTTP_400_BAD_REQUEST,
     BadRequestError: status.HTTP_400_BAD_REQUEST,
+    S3StorageError: status.HTTP_503_SERVICE_UNAVAILABLE
 }
 
 

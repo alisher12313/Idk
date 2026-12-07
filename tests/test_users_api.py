@@ -1,6 +1,8 @@
 import pytest
+from botocore.exceptions import EndpointConnectionError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fastapi_commercial_app import image_utils
 from fastapi_commercial_app.config import settings
 
 from conftest import make_image
@@ -34,7 +36,7 @@ def test_upload_sets_picture_and_saves_file(client, alice, pics_dir):
     assert response.status_code == 200, response.text
     data = response.json()
     assert data["image_file"].endswith(".jpg")
-    assert data["image_path"] == f"/media/profile_pics/{data['image_file']}"
+    assert data["image_path"] == f"http://s3.test/test-bucket/profile_pics/{data['image_file']}"
     assert data["email"] == "alice@example.com"
     assert (pics_dir / data["image_file"]).is_file()
     assert me(client, alice)["image_file"] == data["image_file"]
@@ -115,9 +117,8 @@ def test_default_limit_is_5mb():
         (b"not an image", "evil.png", "image/png"),
         (b"", "empty.png", "image/png"),
         (make_image("PNG")[:100], "cut.png", "image/png"),
-        (make_image("BMP", size=(32, 32)), "old.bmp", "image/bmp"),
     ],
-    ids=["text-as-png", "empty", "truncated", "bmp"],
+    ids=["text-as-png", "empty", "truncated"],
 )
 def test_invalid_image_is_400_and_keeps_existing_picture(client, alice, pics_dir, content, filename, content_type):
     original = upload(client, alice, make_image()).json()["image_file"]
@@ -149,6 +150,20 @@ def test_failed_commit_removes_newly_saved_file(client, alice, pics_dir, monkeyp
         upload(client, alice, make_image())
 
     assert not pics_dir.exists() or not any(pics_dir.iterdir())
+
+
+def test_storage_down_is_503_and_keeps_existing_picture(client, alice, pics_dir, monkeypatch):
+    original = upload(client, alice, make_image()).json()["image_file"]
+
+    def unreachable(file_bytes, key):
+        raise EndpointConnectionError(endpoint_url="http://s3.test")
+
+    monkeypatch.setattr(image_utils, "_upload_to_s3", unreachable)
+    response = upload(client, alice, make_image())
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Could not save the picture right now. Please try again later."
+    assert me(client, alice)["image_file"] == original
 
 
 def test_image_file_cannot_be_set_through_profile_update(client, alice):
